@@ -18,19 +18,28 @@ secret_value() { kubectl -n "$NS" get secret "$1" -o "jsonpath={.data.$2}" | bas
 if exists postgres; then
     auth_pw=$(secret_value postgres AUTH_DB_PASSWORD)
     workspace_pw=$(secret_value postgres WORKSPACE_DB_PASSWORD)
+    widgets_pw=$(secret_value postgres WIDGETS_DB_PASSWORD)
+    strategy_pw=$(secret_value postgres STRATEGY_DB_PASSWORD)
+    marketplace_pw=$(secret_value postgres MARKETPLACE_DB_PASSWORD)
     echo "kept    postgres"
 else
     auth_pw=$(openssl rand -hex 24)
     workspace_pw=$(openssl rand -hex 24)
+    widgets_pw=$(openssl rand -hex 24)
+    strategy_pw=$(openssl rand -hex 24)
+    marketplace_pw=$(openssl rand -hex 24)
     kubectl -n "$NS" create secret generic postgres --from-env-file=<(
         printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)"
         printf 'AUTH_DB_PASSWORD=%s\n' "$auth_pw"
         printf 'WORKSPACE_DB_PASSWORD=%s\n' "$workspace_pw"
+        printf 'WIDGETS_DB_PASSWORD=%s\n' "$widgets_pw"
+        printf 'STRATEGY_DB_PASSWORD=%s\n' "$strategy_pw"
+        printf 'MARKETPLACE_DB_PASSWORD=%s\n' "$marketplace_pw"
     ) >/dev/null
     echo "created postgres"
 fi
 
-for svc in auth workspace; do
+for svc in auth workspace widgets strategy marketplace; do
     if exists "$svc-db"; then
         echo "kept    $svc-db"
         continue
@@ -43,7 +52,7 @@ for svc in auth workspace; do
 done
 
 # JWT signing key (Ed25519, PKCS#8 PEM like QSlate-Back's dev-init).
-# The private key goes to auth only; gateway and workspace get the public key.
+# The private key goes to auth only; every other Go service gets the public key.
 if exists auth-jwt-private; then
     echo "kept    auth-jwt-private"
     private_key=$(secret_value auth-jwt-private 'auth-private\.pem')

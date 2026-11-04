@@ -12,6 +12,10 @@ resources:
   - gateway.yaml
   - auth.yaml
   - workspace.yaml
+  - widgets.yaml
+  - strategy.yaml
+  - strategy-analyzer.yaml
+  - marketplace.yaml
   - frontend.yaml
   - postgres.yaml
   - ingress.yaml

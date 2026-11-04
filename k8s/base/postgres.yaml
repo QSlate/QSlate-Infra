@@ -1,5 +1,6 @@
 # One PostgreSQL server, one database and one role per service (no joins between
-# services, as in QSlate-Back/docs/architecture.md). Reachable only by auth and workspace.
+# services, as in QSlate-Back/docs/architecture.md). Reachable only by the services
+# that own a database (see networkpolicies.yaml).
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -10,13 +11,24 @@ data:
     #!/bin/sh
     set -eu
     psql -v ON_ERROR_STOP=1 --username postgres \
-      -v auth_pw="$AUTH_DB_PASSWORD" -v workspace_pw="$WORKSPACE_DB_PASSWORD" <<'SQL'
+      -v auth_pw="$AUTH_DB_PASSWORD" -v workspace_pw="$WORKSPACE_DB_PASSWORD" \
+      -v widgets_pw="$WIDGETS_DB_PASSWORD" -v strategy_pw="$STRATEGY_DB_PASSWORD" \
+      -v marketplace_pw="$MARKETPLACE_DB_PASSWORD" <<'SQL'
     CREATE ROLE auth LOGIN PASSWORD :'auth_pw';
     CREATE DATABASE qslate_auth OWNER auth;
     REVOKE ALL ON DATABASE qslate_auth FROM PUBLIC;
     CREATE ROLE workspace LOGIN PASSWORD :'workspace_pw';
     CREATE DATABASE qslate_workspace OWNER workspace;
     REVOKE ALL ON DATABASE qslate_workspace FROM PUBLIC;
+    CREATE ROLE widgets LOGIN PASSWORD :'widgets_pw';
+    CREATE DATABASE qslate_widgets OWNER widgets;
+    REVOKE ALL ON DATABASE qslate_widgets FROM PUBLIC;
+    CREATE ROLE strategy LOGIN PASSWORD :'strategy_pw';
+    CREATE DATABASE qslate_strategy OWNER strategy;
+    REVOKE ALL ON DATABASE qslate_strategy FROM PUBLIC;
+    CREATE ROLE marketplace LOGIN PASSWORD :'marketplace_pw';
+    CREATE DATABASE qslate_marketplace OWNER marketplace;
+    REVOKE ALL ON DATABASE qslate_marketplace FROM PUBLIC;
     SQL
 ---
 apiVersion: apps/v1
@@ -69,6 +81,21 @@ spec:
                 secretKeyRef:
                   name: postgres
                   key: WORKSPACE_DB_PASSWORD
+            - name: WIDGETS_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres
+                  key: WIDGETS_DB_PASSWORD
+            - name: STRATEGY_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres
+                  key: STRATEGY_DB_PASSWORD
+            - name: MARKETPLACE_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres
+                  key: MARKETPLACE_DB_PASSWORD
           volumeMounts:
             - name: data
               mountPath: /var/lib/postgresql/data
