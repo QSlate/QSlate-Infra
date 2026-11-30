@@ -1,12 +1,18 @@
-# Everything is denied, then each allowed path is listed. Same idea as the
+# Everything is denied, then each allowed path is listed. Same graph as the
 # "internal: true" networks of QSlate-Back/docker-compose.yml.
 #
-#   Traefik -> frontend:3000, gateway:8080
-#   gateway -> auth:8080, workspace:8080
-#   workspace -> auth:8080
-#   auth, workspace -> postgres:5432
-#   auth -> internet on 443 (OAuth providers), never private ranges or cloud metadata
-#   every pod -> cluster DNS
+#   Traefik     -> frontend:3000, gateway:8080
+#   frontend    -> gateway
+#   gateway     -> auth, workspace, widgets, strategy, marketplace
+#   workspace   -> auth, widgets
+#   widgets     -> auth, marketplace
+#   strategy    -> auth, strategy-analyzer, marketplace
+#   marketplace -> auth, widgets, strategy
+#   auth, workspace, widgets, strategy, marketplace -> postgres:5432
+#   auth        -> internet on 443 (OAuth providers), never private ranges or cloud metadata
+#   strategy-analyzer -> nothing (it checks untrusted code)
+#   every pod   -> cluster DNS
+#   (Go services listen on 8080.)
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -93,6 +99,15 @@ spec:
         - podSelector:
             matchLabels:
               app: workspace
+        - podSelector:
+            matchLabels:
+              app: widgets
+        - podSelector:
+            matchLabels:
+              app: strategy
+        - podSelector:
+            matchLabels:
+              app: marketplace
       ports:
         - port: 8080
 ---
@@ -113,6 +128,15 @@ spec:
         - podSelector:
             matchLabels:
               app: workspace
+        - podSelector:
+            matchLabels:
+              app: widgets
+        - podSelector:
+            matchLabels:
+              app: strategy
+        - podSelector:
+            matchLabels:
+              app: marketplace
       ports:
         - port: 8080
   egress:
@@ -155,6 +179,147 @@ spec:
         - podSelector:
             matchLabels:
               app: auth
+        - podSelector:
+            matchLabels:
+              app: widgets
+      ports:
+        - port: 8080
+    - to:
+        - podSelector:
+            matchLabels:
+              app: postgres
+      ports:
+        - port: 5432
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: widgets
+spec:
+  podSelector:
+    matchLabels:
+      app: widgets
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: gateway
+        - podSelector:
+            matchLabels:
+              app: workspace
+        - podSelector:
+            matchLabels:
+              app: marketplace
+      ports:
+        - port: 8080
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: auth
+        - podSelector:
+            matchLabels:
+              app: marketplace
+      ports:
+        - port: 8080
+    - to:
+        - podSelector:
+            matchLabels:
+              app: postgres
+      ports:
+        - port: 5432
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: strategy
+spec:
+  podSelector:
+    matchLabels:
+      app: strategy
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: gateway
+        - podSelector:
+            matchLabels:
+              app: marketplace
+      ports:
+        - port: 8080
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: auth
+        - podSelector:
+            matchLabels:
+              app: strategy-analyzer
+        - podSelector:
+            matchLabels:
+              app: marketplace
+      ports:
+        - port: 8080
+    - to:
+        - podSelector:
+            matchLabels:
+              app: postgres
+      ports:
+        - port: 5432
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: strategy-analyzer
+spec:
+  podSelector:
+    matchLabels:
+      app: strategy-analyzer
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: strategy
+      ports:
+        - port: 8080
+  egress: [] # nothing besides DNS (allow-dns)
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: marketplace
+spec:
+  podSelector:
+    matchLabels:
+      app: marketplace
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: gateway
+        - podSelector:
+            matchLabels:
+              app: widgets
+        - podSelector:
+            matchLabels:
+              app: strategy
+      ports:
+        - port: 8080
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: auth
+        - podSelector:
+            matchLabels:
+              app: widgets
+        - podSelector:
+            matchLabels:
+              app: strategy
       ports:
         - port: 8080
     - to:
@@ -181,5 +346,15 @@ spec:
         - podSelector:
             matchLabels:
               app: workspace
+        - podSelector:
+            matchLabels:
+              app: widgets
+        - podSelector:
+            matchLabels:
+              app: strategy
+        - podSelector:
+            matchLabels:
+              app: marketplace
       ports:
         - port: 5432
+  egress: [] # nothing besides DNS (allow-dns)

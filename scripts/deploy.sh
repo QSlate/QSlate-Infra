@@ -37,6 +37,10 @@ images:
   - {name: ghcr.io/qslate/gateway, newTag: "$BACK_TAG"}
   - {name: ghcr.io/qslate/auth, newTag: "$BACK_TAG"}
   - {name: ghcr.io/qslate/workspace, newTag: "$BACK_TAG"}
+  - {name: ghcr.io/qslate/widgets, newTag: "$BACK_TAG"}
+  - {name: ghcr.io/qslate/strategy, newTag: "$BACK_TAG"}
+  - {name: ghcr.io/qslate/strategy-analyzer, newTag: "$BACK_TAG"}
+  - {name: ghcr.io/qslate/marketplace, newTag: "$BACK_TAG"}
   - {name: ghcr.io/qslate/frontend, newTag: "$FRONT_TAG"}
 EOF
 
@@ -47,6 +51,6 @@ fi
 
 kubectl apply -k "$tmp"
 kubectl -n "$NS" rollout status statefulset/postgres --timeout=300s
-for d in auth workspace gateway frontend; do
+for d in auth strategy-analyzer marketplace strategy widgets workspace gateway frontend; do
     kubectl -n "$NS" rollout status "deployment/$d" --timeout=300s
 done

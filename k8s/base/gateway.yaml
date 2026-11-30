@@ -37,8 +37,12 @@ spec:
               value: http://auth:8080
             - name: WORKSPACE_SERVICE_URL
               value: http://workspace:8080
-            - name: ROUTES_FILE # the code's default is a relative path that is not in the image
-              value: /app/routes.json
+            - name: WIDGETS_SERVICE_URL
+              value: http://widgets:8080
+            - name: STRATEGY_SERVICE_URL
+              value: http://strategy:8080
+            - name: MARKETPLACE_SERVICE_URL
+              value: http://marketplace:8080
             - name: JWT_PUBLIC_KEY_FILE
               value: /run/secrets/jwt/auth-public.pem
             - name: ALLOWED_ORIGINS
