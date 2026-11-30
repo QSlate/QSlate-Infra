@@ -14,8 +14,10 @@ namespace: qslate-staging
 resources:
   - namespace.yaml
   - quota.yaml
-  - mailpit.yaml
   - ../../base
+
+components:
+  - ../../components/mailpit
 
 configMapGenerator:
   - name: environment

@@ -1,11 +1,14 @@
 # QSlate Infra
 
-Kubernetes infrastructure for QSlate: the Oracle VM, the k3s manifests and the deploy scripts.
+Kubernetes infrastructure for QSlate: the k3s manifests, the deploy scripts and the server setup.
 No application code here: it lives in [QSlate-Back](https://github.com/QSlate/QSlate-Back) (Go services) and [QSlate-Front](https://github.com/QSlate/QSlate-Front) (Next.js).
 
 ## Architecture
 
-One Oracle Cloud Always Free VM (Ampere A1, arm64, 2 OCPU / 12 GB) runs a single-node k3s cluster.
+A single-node k3s cluster runs everything. **There is no server right now:** the Oracle Cloud
+account was terminated by Oracle on 2026-10-30 (no reason given, no appeal), so the next host is
+to be decided. Until then, run the whole stack on your machine (see [Run it locally](#run-it-locally));
+nothing in `k8s/` depends on Oracle.
 
 ```
 Browser
@@ -37,7 +40,10 @@ but no service launches it yet.
 ```
 oracle/                  VM creation (OCI CLI) and first-boot setup (cloud-init), see oracle/README.md
 k8s/base/                every component, without environment-specific values
-k8s/overlays/staging/    namespace qslate-staging, quota, mailpit, environment ConfigMap
+k8s/components/mailpit/  test inbox, used by local and staging
+k8s/overlays/local/      namespace qslate-local, environment ConfigMap
+k8s/overlays/staging/    namespace qslate-staging, quota, environment ConfigMap
+scripts/local-cluster.sh   k3s in Docker on your machine: up, deploy, down
 scripts/create-secrets.sh  generates an environment's Secrets in the cluster (nothing on disk)
 scripts/deploy.sh          deploys an overlay with explicit image tags
 ```
@@ -46,11 +52,42 @@ scripts/deploy.sh          deploys an overlay with explicit image tags
 
 | Env | Namespace | Deployed | Data |
 |---|---|---|---|
-| local | your machine (Docker Compose in QSlate-Back, or k3d) | on demand | fixtures |
-| staging | `qslate-staging` on the Oracle VM | from `main` | fake data only |
+| local | `qslate-local` on your machine (`scripts/local-cluster.sh`) | on demand | fake data only |
+| staging | `qslate-staging` on the server (none right now) | from `main` | fake data only |
 | prod | `qslate-prod` on the same VM (later) | on a release tag, after approval | beta users |
 
-## Access
+## Run it locally
+
+The same manifests as staging, on a k3s cluster inside Docker (same k3s version as the server,
+Traefik, NetworkPolicies enforced). Clone QSlate-Back and QSlate-Front next to this repo.
+Needs Docker, `kubectl`, `openssl`, and about 5 GB of free disk space.
+
+```bash
+./scripts/local-cluster.sh up       # ~2-5 min the first time
+./scripts/local-cluster.sh deploy   # builds the images from ../QSlate-Back and ../QSlate-Front, then deploys
+export KUBECONFIG=~/.kube/qslate-local.yaml
+kubectl -n qslate-local get pods
+```
+
+Open http://localhost:8080 (the site, and the API under `/qslate/v1`). Emails sent by auth:
+`kubectl -n qslate-local port-forward svc/mailpit 8025`, then http://localhost:8025.
+
+Until QSlate-Front adds `output: "standalone"` to `next.config.ts`, its image does not build and
+`deploy` stops there. Workaround: build the front image yourself from a patched copy, then pass its
+tag with `FRONT_TAG=<tag> ./scripts/local-cluster.sh deploy` (`BACK_TAG` works the same way).
+
+To rebuild after a code change, run `deploy` again (images are tagged `local-<commit>`, plus
+`-dirty` with uncommitted changes). `./scripts/local-cluster.sh down` deletes everything.
+
+QSlate-Back's end-to-end tests run against it (they call the gateway directly):
+
+```bash
+kubectl -n qslate-local port-forward svc/gateway 18080:8080 &
+kubectl -n qslate-local port-forward svc/mailpit 8025 &
+cd ../QSlate-Back && API_BASE_URL=http://localhost:18080 MAILPIT_URL=http://localhost:8025 make test-e2e
+```
+
+## Access (when there is a server)
 
 You need the VM's SSH key from the infra owner. Never commit or share keys or the kubeconfig.
 
@@ -108,7 +145,7 @@ The script never overwrites an existing Secret. Rotation is a deliberate, docume
 
 ## Not done yet
 
-- Images: QSlate-Back's CI does not publish `gateway`, `auth`, `workspace`, `widgets`, `strategy`, `strategy-analyzer`, `marketplace` (amd64 + arm64) yet, and QSlate-Front's image does not build (`output: "standalone"` missing in `next.config.ts`, and the API URL must become same-origin).
+- Images: QSlate-Back's CI does not publish `gateway`, `auth`, `workspace`, `widgets`, `strategy`, `strategy-analyzer`, `marketplace` (amd64 + arm64) yet, and QSlate-Front's image does not build (`output: "standalone"` missing in `next.config.ts`, and the API URL must become same-origin). It also has no `.dockerignore`, so the build copies the local `node_modules` and `.env*` files.
 - Domain and HTTPS. Until then, staging is only reachable through the SSH tunnel and the VCN security list only opens port 22.
 - Backtest Jobs (simulator), object storage.
 - `strategy-analyzer`: docker-compose limits it to 32 processes; Kubernetes has no per-pod equivalent (node-wide kubelet `podPidsLimit`).
