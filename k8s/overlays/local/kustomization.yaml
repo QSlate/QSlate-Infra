@@ -1,0 +1,44 @@
+# Local: the same manifests as staging, on a k3s cluster in Docker on your
+# machine (scripts/local-cluster.sh). Traefik is published on http://localhost:8080.
+# No quota (your machine, not the shared VM). Fake data only.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: qslate-local
+
+resources:
+  - namespace.yaml
+  - ../../base
+
+components:
+  - ../../components/mailpit
+
+configMapGenerator:
+  - name: environment
+    literals:
+      # localhost:3000: a front started with "npm run dev", and QSlate-Back's e2e tests
+      - ALLOWED_ORIGINS=http://localhost:8080,http://localhost:3000
+      - PUBLIC_APP_URL=http://localhost:8080
+      - COOKIE_SECURE=false
+      - SMTP_ADDR=mailpit:1025
+      - SMTP_TLS_MODE=plain
+      - SMTP_FROM=noreply@qslate.local
+
+# Real tags are set at deploy time (scripts/deploy.sh), never "latest".
+images:
+  - name: ghcr.io/qslate/gateway
+    newTag: set-at-deploy
+  - name: ghcr.io/qslate/auth
+    newTag: set-at-deploy
+  - name: ghcr.io/qslate/workspace
+    newTag: set-at-deploy
+  - name: ghcr.io/qslate/widgets
+    newTag: set-at-deploy
+  - name: ghcr.io/qslate/strategy
+    newTag: set-at-deploy
+  - name: ghcr.io/qslate/strategy-analyzer
+    newTag: set-at-deploy
+  - name: ghcr.io/qslate/marketplace
+    newTag: set-at-deploy
+  - name: ghcr.io/qslate/frontend
+    newTag: set-at-deploy

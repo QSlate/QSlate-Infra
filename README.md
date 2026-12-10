@@ -1,15 +1,18 @@
 # QSlate Infra
 
-Kubernetes infrastructure for QSlate: the Oracle VM, the k3s manifests and the deploy scripts.
+Kubernetes infrastructure for QSlate: the k3s manifests, the deploy scripts and the server setup.
 No application code here: it lives in [QSlate-Back](https://github.com/QSlate/QSlate-Back) (Go services) and [QSlate-Front](https://github.com/QSlate/QSlate-Front) (Next.js).
 
 ## Architecture
 
-One Oracle Cloud Always Free VM (Ampere A1, arm64, 2 OCPU / 12 GB) runs a single-node k3s cluster.
+A single-node k3s cluster runs everything, on the VM that Epitech provides for the EIP: see
+[docs/server.md](docs/server.md) for its setup, access and limits. Until there is a domain and
+HTTPS, nothing is public except SSH, and staging is reached through a tunnel. The same manifests
+also run on your machine (see [Run it locally](#run-it-locally)).
 
 ```
 Browser
-  └── Traefik (built into k3s, ports 80/443)
+  └── Traefik (built into k3s; internal until HTTPS, see docs/server.md)
         ├── /            → frontend  (Next.js, :3000)
         └── /qslate/v1/* → gateway   (Go: JWT, CORS, rate limit, routes.json, :8080)
                               ├── auth         ──┐
@@ -24,20 +27,25 @@ All QSlate services are Go on port 8080, except `strategy-analyzer` (Python). Th
 services follow `QSlate-Back/docker-compose.yml`; the exact graph is at the top of
 `k8s/base/networkpolicies.yaml`.
 
-- Only Traefik is reachable from the internet. Everything else is a ClusterIP Service.
+- Only Traefik is meant to be reachable from the internet. Until HTTPS, Traefik is internal too, so only SSH is public. Everything else is a ClusterIP Service.
 - In each environment, NetworkPolicies deny all traffic, then allow only the paths above (see `k8s/base/networkpolicies.yaml`).
 - Every pod runs as non-root, read-only filesystem, no capabilities, seccomp `RuntimeDefault`. The namespace enforces Pod Security `restricted`.
 - Images are tagged with the git commit SHA, never `latest`.
 
-Backtests are not deployed yet. `QSlate-Back/simulator` is the job image (one Kubernetes Job per run),
-but no service launches it yet.
+Backtests are not deployed yet. Since 2026-11-20, QSlate-Back's `lab` service queues them and runs
+`QSlate-Back/simulator`, and Market Data serves the datasets, but their manifests are not here yet.
 
 ## Layout
 
 ```
-oracle/                  VM creation (OCI CLI) and first-boot setup (cloud-init), see oracle/README.md
+docs/server.md           the server: setup from scratch, access, checks, measurements
+server/                  files installed on the server (Traefik config, AppArmor fix in reserve)
+oracle/                  former Oracle VM (account terminated on 2026-10-30), kept for reference
 k8s/base/                every component, without environment-specific values
-k8s/overlays/staging/    namespace qslate-staging, quota, mailpit, environment ConfigMap
+k8s/components/mailpit/  test inbox, used by local and staging
+k8s/overlays/local/      namespace qslate-local, environment ConfigMap
+k8s/overlays/staging/    namespace qslate-staging, quota, environment ConfigMap
+scripts/local-cluster.sh   k3s in Docker on your machine: up, deploy, down
 scripts/create-secrets.sh  generates an environment's Secrets in the cluster (nothing on disk)
 scripts/deploy.sh          deploys an overlay with explicit image tags
 ```
@@ -46,25 +54,52 @@ scripts/deploy.sh          deploys an overlay with explicit image tags
 
 | Env | Namespace | Deployed | Data |
 |---|---|---|---|
-| local | your machine (Docker Compose in QSlate-Back, or k3d) | on demand | fixtures |
-| staging | `qslate-staging` on the Oracle VM | from `main` | fake data only |
+| local | `qslate-local` on your machine (`scripts/local-cluster.sh`) | on demand | fake data only |
+| staging | `qslate-staging` on the Epitech VM | by hand for now, later from `main` | fake data only |
 | prod | `qslate-prod` on the same VM (later) | on a release tag, after approval | beta users |
 
-## Access
+## Run it locally
 
-You need the VM's SSH key from the infra owner. Never commit or share keys or the kubeconfig.
+The same manifests as staging, on a k3s cluster inside Docker (same k3s version as the server,
+Traefik, NetworkPolicies enforced). Clone QSlate-Back and QSlate-Front next to this repo.
+Needs Docker, `kubectl`, `openssl`, and about 5 GB of free disk space.
 
 ```bash
-# Shell on the VM
-ssh -i ~/.ssh/<vm key> ubuntu@<VM_PUBLIC_IP>
+./scripts/local-cluster.sh up       # ~2-5 min the first time
+./scripts/local-cluster.sh deploy   # builds the images from ../QSlate-Back and ../QSlate-Front, then deploys
+export KUBECONFIG=~/.kube/qslate-local.yaml
+kubectl -n qslate-local get pods
+```
 
+Open http://localhost:8080 (the site, and the API under `/qslate/v1`). Emails sent by auth:
+`kubectl -n qslate-local port-forward svc/mailpit 8025`, then http://localhost:8025.
+
+To reuse images you already built, pass their tags: `BACK_TAG=<tag> FRONT_TAG=<tag> ./scripts/local-cluster.sh deploy`.
+
+To rebuild after a code change, run `deploy` again (images are tagged `local-<commit>`, plus
+`-dirty` with uncommitted changes). `./scripts/local-cluster.sh down` deletes everything.
+
+QSlate-Back's end-to-end tests run against it (they call the gateway directly):
+
+```bash
+kubectl -n qslate-local port-forward svc/gateway 18080:8080 &
+kubectl -n qslate-local port-forward svc/mailpit 8025 &
+cd ../QSlate-Back && API_BASE_URL=http://localhost:18080 MAILPIT_URL=http://localhost:8025 make test-e2e
+```
+
+## Access to the server
+
+Send your **public** SSH key to the infra owner; never commit or share private keys or the kubeconfig.
+The full procedure is in [docs/server.md](docs/server.md#access). In short:
+
+```bash
 # kubectl from your machine: the k3s API (6443) is never public, go through SSH
-ssh -i ~/.ssh/<vm key> -f -N -L 16443:127.0.0.1:6443 ubuntu@<VM_PUBLIC_IP>
-export KUBECONFIG=~/.kube/qslate-oracle.yaml   # server: https://127.0.0.1:16443
+ssh -i ~/.ssh/qslate_epitech_vm -f -N -L 16443:127.0.0.1:6443 ubuntu@178.32.152.142
+export KUBECONFIG=~/.kube/qslate-epitech.yaml   # server: https://127.0.0.1:16443
 kubectl get nodes
 
-# Staging in your browser (no domain yet): http://localhost:8080
-ssh -i ~/.ssh/<vm key> -f -N -L 8080:127.0.0.1:80 ubuntu@<VM_PUBLIC_IP>
+# Staging in your browser (no domain yet), then open http://localhost:8080
+kubectl -n kube-system port-forward svc/traefik 8080:80
 ```
 
 ## Deploy an environment
@@ -108,11 +143,11 @@ The script never overwrites an existing Secret. Rotation is a deliberate, docume
 
 ## Not done yet
 
-- Images: QSlate-Back's CI does not publish `gateway`, `auth`, `workspace`, `widgets`, `strategy`, `strategy-analyzer`, `marketplace` (amd64 + arm64) yet, and QSlate-Front's image does not build (`output: "standalone"` missing in `next.config.ts`, and the API URL must become same-origin).
-- Domain and HTTPS. Until then, staging is only reachable through the SSH tunnel and the VCN security list only opens port 22.
-- Backtest Jobs (simulator), object storage.
-- `strategy-analyzer`: docker-compose limits it to 32 processes; Kubernetes has no per-pod equivalent (node-wide kubelet `podPidsLimit`).
-- Backups, monitoring, VPN for team access, prod overlay.
+- Images: QSlate-Back's CI does not publish the service images yet (QSlate-Back PR #75, which must also add `lab`, Market Data and the simulator). Until then, images are built on your machine and copied to the server (see [docs/server.md](docs/server.md)). QSlate-Front's image builds since QSlate-Front PR #117.
+- Domain and HTTPS. Until then, staging is only reachable through the tunnel.
+- Backtests: `lab`, its worker and Market Data (with TimescaleDB).
+- `strategy-analyzer`: docker-compose limits it to 32 processes. Kubernetes has no per-pod setting, only a node-wide limit (1024 per pod on the server, see [docs/server.md](docs/server.md)).
+- Backups, monitoring, deploys from CI, prod overlay.
 
 ## Related repos
 

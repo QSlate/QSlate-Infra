@@ -1,0 +1,13 @@
+# QSlate: keep Traefik internal (no public 80/443) until TLS and a domain exist.
+# k3s ServiceLB publishes LoadBalancer ports through iptables DNAT, which bypasses ufw.
+# Reach the site through the k3s API tunnel: kubectl -n kube-system port-forward svc/traefik 8080:80
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: traefik
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    service:
+      spec:
+        type: ClusterIP

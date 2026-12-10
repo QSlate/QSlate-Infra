@@ -1,0 +1,6 @@
+# Used by the local and staging overlays. Auth sends to mailpit:1025 (SMTP_ADDR).
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+  - mailpit.yaml
