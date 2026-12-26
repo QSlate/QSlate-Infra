@@ -14,6 +14,11 @@ components:
   - ../../components/mailpit
 
 configMapGenerator:
+  # Backtest execution is off locally: it needs gVisor (server/gvisor). The lab API
+  # still answers; running a backtest returns 503.
+  - name: lab-config
+    files:
+      - lab.json
   - name: environment
     literals:
       # localhost:3000: a front started with "npm run dev", and QSlate-Back's e2e tests
@@ -39,6 +44,16 @@ images:
   - name: ghcr.io/qslate/strategy-analyzer
     newTag: set-at-deploy
   - name: ghcr.io/qslate/marketplace
+    newTag: set-at-deploy
+  - name: ghcr.io/qslate/lab
+    newTag: set-at-deploy
+  - name: ghcr.io/qslate/lab-worker
+    newTag: set-at-deploy
+  - name: ghcr.io/qslate/market-data
+    newTag: set-at-deploy
+  - name: ghcr.io/qslate/market-data-worker
+    newTag: set-at-deploy
+  - name: ghcr.io/qslate/market-data-parser
     newTag: set-at-deploy
   - name: ghcr.io/qslate/frontend
     newTag: set-at-deploy

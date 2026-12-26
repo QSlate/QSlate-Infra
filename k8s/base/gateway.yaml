@@ -43,6 +43,10 @@ spec:
               value: http://strategy:8080
             - name: MARKETPLACE_SERVICE_URL
               value: http://marketplace:8080
+            - name: LAB_SERVICE_URL
+              value: http://lab:8080
+            - name: MARKET_DATA_SERVICE_URL
+              value: http://market-data:8080
             - name: JWT_PUBLIC_KEY_FILE
               value: /run/secrets/jwt/auth-public.pem
             - name: ALLOWED_ORIGINS

@@ -1,0 +1,10 @@
+# No ingress, no egress: user strategies must not reach anything (cluster API,
+# other services, cloud metadata, internet, DNS). The worker talks to the pods
+# through the Kubernetes API (attach), which does not go through the pod network.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: deny-all
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]

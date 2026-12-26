@@ -3,12 +3,19 @@
 #
 #   Traefik     -> frontend:3000, gateway:8080
 #   frontend    -> gateway
-#   gateway     -> auth, workspace, widgets, strategy, marketplace
+#   gateway     -> auth, workspace, widgets, strategy, marketplace, lab, market-data
 #   workspace   -> auth, widgets
 #   widgets     -> auth, marketplace
 #   strategy    -> auth, strategy-analyzer, marketplace
 #   marketplace -> auth, widgets, strategy
+#   lab         -> auth, strategy, market-data
+#   market-data -> auth, market-data-parser
+#   market-data-worker -> market-data-parser
 #   auth, workspace, widgets, strategy, marketplace -> postgres:5432
+#   lab, lab-worker, market-data, market-data-worker -> postgres:5432
+#   lab-worker  -> Kubernetes API (added by the overlay: the address is per cluster)
+#   market-data-parser -> nothing
+#   (backtest pods live in the runs namespace, with no network at all: k8s/runs)
 #   postgres-backup -> postgres:5432 (nightly pg_dump)
 #   postgres-restore-test -> nothing (it restores into its own throwaway server)
 #   auth        -> internet on 443 (OAuth providers), never private ranges or cloud metadata
@@ -110,6 +117,12 @@ spec:
         - podSelector:
             matchLabels:
               app: marketplace
+        - podSelector:
+            matchLabels:
+              app: lab
+        - podSelector:
+            matchLabels:
+              app: market-data
       ports:
         - port: 8080
 ---
@@ -139,6 +152,12 @@ spec:
         - podSelector:
             matchLabels:
               app: marketplace
+        - podSelector:
+            matchLabels:
+              app: lab
+        - podSelector:
+            matchLabels:
+              app: market-data
       ports:
         - port: 8080
   egress:
@@ -249,6 +268,9 @@ spec:
         - podSelector:
             matchLabels:
               app: marketplace
+        - podSelector:
+            matchLabels:
+              app: lab
       ports:
         - port: 8080
   egress:
@@ -360,6 +382,18 @@ spec:
         - podSelector:
             matchLabels:
               app: postgres-backup
+        - podSelector:
+            matchLabels:
+              app: lab
+        - podSelector:
+            matchLabels:
+              app: lab-worker
+        - podSelector:
+            matchLabels:
+              app: market-data
+        - podSelector:
+            matchLabels:
+              app: market-data-worker
       ports:
         - port: 5432
   egress: [] # nothing besides DNS (allow-dns)
@@ -380,3 +414,135 @@ spec:
               app: postgres
       ports:
         - port: 5432
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: lab
+spec:
+  podSelector:
+    matchLabels:
+      app: lab
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: gateway
+      ports:
+        - port: 8080
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: auth
+        - podSelector:
+            matchLabels:
+              app: strategy
+        - podSelector:
+            matchLabels:
+              app: market-data
+      ports:
+        - port: 8080
+    - to:
+        - podSelector:
+            matchLabels:
+              app: postgres
+      ports:
+        - port: 5432
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: lab-worker
+spec:
+  podSelector:
+    matchLabels:
+      app: lab-worker
+  policyTypes: [Ingress, Egress] # no ingress rule: nothing may connect to it
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: postgres
+      ports:
+        - port: 5432
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: market-data
+spec:
+  podSelector:
+    matchLabels:
+      app: market-data
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: gateway
+        - podSelector:
+            matchLabels:
+              app: lab
+      ports:
+        - port: 8080
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: auth
+        - podSelector:
+            matchLabels:
+              app: market-data-parser
+      ports:
+        - port: 8080
+    - to:
+        - podSelector:
+            matchLabels:
+              app: postgres
+      ports:
+        - port: 5432
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: market-data-worker
+spec:
+  podSelector:
+    matchLabels:
+      app: market-data-worker
+  policyTypes: [Ingress, Egress] # no ingress rule: nothing may connect to it
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: market-data-parser
+      ports:
+        - port: 8080
+    - to:
+        - podSelector:
+            matchLabels:
+              app: postgres
+      ports:
+        - port: 5432
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: market-data-parser
+spec:
+  podSelector:
+    matchLabels:
+      app: market-data-parser
+  policyTypes: [Ingress, Egress] # parses untrusted files: no egress at all
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: market-data
+        - podSelector:
+            matchLabels:
+              app: market-data-worker
+      ports:
+        - port: 8080

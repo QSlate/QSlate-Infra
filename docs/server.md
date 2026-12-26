@@ -115,6 +115,39 @@ docker save <image:tag>... | gzip -1 | ssh -i ~/.ssh/qslate_epitech_vm ubuntu@17
   'gunzip | sudo k3s ctr -n k8s.io images import -'
 ```
 
+## gVisor (backtest sandbox)
+
+Backtests run user code. Each one runs in its own pod under gVisor (`runsc`): the code talks
+to a user-space kernel, not to the VM's. Installed on 2026-12-27 (gVisor release-20261226.0).
+
+Google returns **403** to this VM for gvisor.dev and storage.googleapis.com, so the apt
+repository does not work here. Download the release on your machine, check it, copy it:
+
+```bash
+U=https://storage.googleapis.com/gvisor/releases/release/latest/x86_64
+curl -fsSLO $U/gvisor.tar.zstd && curl -fsSLO $U/gvisor.tar.zstd.sha512 && sha512sum -c gvisor.tar.zstd.sha512
+scp -i ~/.ssh/qslate_epitech_vm gvisor.tar.zstd gvisor.tar.zstd.sha512 ubuntu@178.32.152.142:/tmp/
+ssh -i ~/.ssh/qslate_epitech_vm ubuntu@178.32.152.142 'cd /tmp && sha512sum -c gvisor.tar.zstd.sha512 && sudo tar --zstd -xf gvisor.tar.zstd -C /usr/local/bin && rm gvisor.tar.zstd*'
+```
+
+Then declare the runtime to k3s's containerd (k3s renders its config from this template at
+start; running pods are not restarted) and create the RuntimeClass:
+
+```bash
+ssh -i ~/.ssh/qslate_epitech_vm ubuntu@178.32.152.142 \
+  'sudo tee /var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.tmpl >/dev/null && sudo systemctl restart k3s' \
+  < server/gvisor/config-v3.toml.tmpl
+kubectl apply -f server/gvisor/runtimeclass.yaml
+```
+
+Check: a pod with `runtimeClassName: gvisor` running `uname -r` prints `4.19.0-gvisor`.
+QSlate-Back's `make test-kubernetes` (services/lab) also checks the network and token isolation.
+
+Way back: delete the template and restart k3s, then `sudo rm -r /usr/local/bin/runsc
+/usr/local/bin/containerd-shim-runsc-v1 /usr/local/bin/gvisor-bin`.
+
+Update: same steps with a newer release, then delete the backtest pods (none should be left).
+
 ## Checks
 
 What was verified on 2026-11-30, and what to run again after a change:
@@ -152,6 +185,19 @@ On 2026-11-30, staging idle (QSlate-Back 441998c, before `lab` and Market Data):
 | Disk | 5 GB of 48 GB (k3s data: 2.3 GB) |
 | Largest pods | postgres 54 MiB, frontend 34 MiB, Traefik 27 MiB; each Go service 4 to 6 MiB |
 
+On 2026-12-27, with `lab`, its worker and Market Data (QSlate-Back 47e484f: main + #88 + #89):
+
+| | |
+|---|---|
+| Memory | 2.2 GiB available of 3.7 GiB; QSlate pods: postgres 125 MiB, frontend 43 MiB, each Go service under 16 MiB, parser 10 MiB at rest |
+| Disk | 12 GB of 48 GB |
+| One backtest, simple strategy, BTC/USDT 1h (8,740 bars) | 8.0 s from queued to completed, 7.3 s running |
+| Same, AAPL 1h (1,718 bars) | 6.4 s, 6.2 s running |
+
+About 5 s of each run is starting the gVisor pod (Python and pandas imports included), so the
+dataset size barely matters for simple strategies. Measure heavier strategies before settling
+the queue size, parallel runs and timeout.
+
 ## Already in place, and not done yet
 
 Already in the Ubuntu image: SSH accepts keys only (password login disabled), and security
@@ -161,5 +207,4 @@ Not done yet:
 
 - fail2ban. SSH is key-only, so the ~1,500 refused SSH attempts per day are noise, not a risk.
 - Public access: a domain and HTTPS, then a public Traefik Service again.
-- `lab` and Market Data (backtests).
 - Deploys from CI, monitoring, off-site copy of the backups (backups themselves: [databases.md](databases.md)).

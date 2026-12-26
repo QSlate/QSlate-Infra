@@ -1,0 +1,19 @@
+# Backtest pods of staging (see k8s/runs). Applied by scripts/deploy.sh before
+# the main overlay.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: qslate-staging-runs
+
+resources:
+  - namespace.yaml
+  - ../../../runs
+
+patches:
+  - target:
+      kind: RoleBinding
+      name: lab-runner
+    patch: |-
+      - op: replace
+        path: /subjects/0/namespace
+        value: qslate-staging
