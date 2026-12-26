@@ -77,7 +77,17 @@ sudo systemctl stop ufw-rollback.timer
 
 Way back: `sudo ufw disable`.
 
-**3. k3s.** Same version as `scripts/local-cluster.sh`. Bump it on purpose, in both places.
+**3. AppArmor fix**, before k3s. Without it, Postgres cannot restart after an unclean stop
+(see [Pitfalls](#pitfalls)). `apparmor.service` loads it at every boot, before k3s.
+
+```bash
+scp -i ~/.ssh/qslate_epitech_vm server/apparmor/cri-containerd.apparmor.d ubuntu@178.32.152.142:/tmp/
+ssh -i ~/.ssh/qslate_epitech_vm ubuntu@178.32.152.142 'sudo install -m 644 /tmp/cri-containerd.apparmor.d /etc/apparmor.d/ && sudo apparmor_parser -r /etc/apparmor.d/cri-containerd.apparmor.d'
+```
+
+Way back: `sudo rm /etc/apparmor.d/cri-containerd.apparmor.d`, then reboot.
+
+**4. k3s.** Same version as `scripts/local-cluster.sh`. Bump it on purpose, in both places.
 
 ```bash
 ssh -i ~/.ssh/qslate_epitech_vm ubuntu@178.32.152.142 'curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION="v1.36.5+k3s1" INSTALL_K3S_EXEC="server --secrets-encryption --kubelet-arg=pod-max-pids=1024" sh -'
@@ -85,7 +95,7 @@ ssh -i ~/.ssh/qslate_epitech_vm ubuntu@178.32.152.142 'curl -sfL https://get.k3s
 
 Way back: `sudo /usr/local/bin/k3s-uninstall.sh` (deletes the cluster and its data).
 
-**4. Keep Traefik internal.** k3s applies the files of this directory at start and on every change.
+**5. Keep Traefik internal.** k3s applies the files of this directory at start and on every change.
 
 ```bash
 ssh -i ~/.ssh/qslate_epitech_vm ubuntu@178.32.152.142 \
@@ -98,7 +108,7 @@ Then check **from your machine**, not from the VM. Expected: all three ports clo
 for p in 80 443 6443; do timeout 5 bash -c "</dev/tcp/178.32.152.142/$p" 2>/dev/null && echo "$p OPEN" || echo "$p closed"; done
 ```
 
-**5. kubeconfig on your machine.** It is an admin credential: never commit or share it.
+**6. kubeconfig on your machine.** It is an admin credential: never commit or share it.
 
 ```bash
 umask 077
@@ -106,7 +116,7 @@ ssh -i ~/.ssh/qslate_epitech_vm ubuntu@178.32.152.142 'sudo cat /etc/rancher/k3s
   | sed 's#https://127.0.0.1:6443#https://127.0.0.1:16443#; s#: default$#: qslate-epitech#' > ~/.kube/qslate-epitech.yaml
 ```
 
-**6. Staging.** Follow [Deploy an environment](../README.md#deploy-an-environment). Until
+**7. Staging.** Follow [Deploy an environment](../README.md#deploy-an-environment). Until
 QSlate-Back's CI publishes the images, copy images built on your machine to the VM (42 s for the
 8 images on 2026-11-30):
 
@@ -138,8 +148,13 @@ At boot, the Go services restart a few times while Postgres starts. That is expe
   k3s install, although ufw only allowed 22. After any change to a Service, test the ports from outside.
 - **Traefik chart v40** (k3s v1.36): the Service type is `service.spec.type`. The older
   `service.type` key is silently ignored.
-- **AppArmor:** on the former Oracle VM (also Ubuntu 26.04), a containerd/AppArmor bug crashed
-  Postgres. It does not happen on this VM. The fix stays in `server/apparmor/` in case an update brings it back.
+- **AppArmor:** a containerd/AppArmor bug on Ubuntu 26.04 stops processes of one container from
+  signalling each other. It did not show on kernel 7.0.0-28 (2026-11-30), but it did on 7.0.0-44,
+  installed by the automatic updates: on 2026-12-27 Postgres could not stop cleanly, then crashed in a
+  loop on restart ("could not signal for checkpoint: Permission denied", `apparmor="DENIED"
+  operation="signal"` in `journalctl -k`). Fixed by `server/apparmor/` (step 3), installed since then.
+  Check after a kernel or k3s update: `sudo journalctl -k --since "1 hour ago" | grep 'DENIED.*signal'`
+  must print nothing.
 
 ## Measurements
 

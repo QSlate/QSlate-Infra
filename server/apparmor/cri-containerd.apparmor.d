@@ -1,6 +1,6 @@
-# NOT INSTALLED on the Epitech VM: the bug below did not reproduce there (2026-11-30,
-# Ubuntu 26.04, kernel 7.0.0-28, k3s v1.36.5+k3s1). Kept in case an update brings it back.
-# Test: a postgres:16-alpine pod must start, and `psql -c CHECKPOINT` must succeed.
+# INSTALLED on the Epitech VM since 2026-12-27 (docs/server.md, setup step 3). The bug below
+# did not show on kernel 7.0.0-28 but did on 7.0.0-44: Postgres crashed in a loop after an
+# unclean stop. Check: `sudo journalctl -k | grep 'DENIED.*signal'` prints nothing new.
 #
 # containerd's default container profile (contrib/apparmor/template.go, v2.3.4,
 # Apache-2.0), rendered for the former Oracle VM, plus the two "//&*" rules below.
