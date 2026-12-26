@@ -20,7 +20,29 @@ resources:
 components:
   - ../../components/mailpit
 
+patches:
+  # lab-worker -> Kubernetes API, to start the backtest pods. The API Service
+  # (10.43.0.1:443) is translated to the node address before NetworkPolicies apply.
+  - target:
+      kind: NetworkPolicy
+      name: lab-worker
+    patch: |-
+      - op: add
+        path: /spec/egress/-
+        value:
+          to:
+            - ipBlock:
+                cidr: 178.32.152.142/32
+          ports:
+            - port: 6443
+
 configMapGenerator:
+  # Shared by lab and lab-worker. Limits as in QSlate-Back services/lab/config/lab.json;
+  # execution through Kubernetes pods in qslate-staging-runs, under gVisor. The simulator
+  # image is pinned by digest (public ghcr.io/qslate/simulator, QSlate-Back main 5ed95e4).
+  - name: lab-config
+    files:
+      - lab.json
   - name: environment
     literals:
       - ALLOWED_ORIGINS=http://localhost:8080,http://localhost:3000
@@ -45,6 +67,16 @@ images:
   - name: ghcr.io/qslate/strategy-analyzer
     newTag: set-at-deploy
   - name: ghcr.io/qslate/marketplace
+    newTag: set-at-deploy
+  - name: ghcr.io/qslate/lab
+    newTag: set-at-deploy
+  - name: ghcr.io/qslate/lab-worker
+    newTag: set-at-deploy
+  - name: ghcr.io/qslate/market-data
+    newTag: set-at-deploy
+  - name: ghcr.io/qslate/market-data-worker
+    newTag: set-at-deploy
+  - name: ghcr.io/qslate/market-data-parser
     newTag: set-at-deploy
   - name: ghcr.io/qslate/frontend
     newTag: set-at-deploy

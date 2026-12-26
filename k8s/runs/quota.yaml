@@ -1,0 +1,19 @@
+# One worker runs one backtest at a time; 2 pods leaves room for a run that is
+# still being deleted. Each run: 512 MiB reserved, at most 1 CPU (lab.json).
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: runs
+spec:
+  hard:
+    pods: "2"
+    requests.cpu: 500m
+    limits.cpu: "2"
+    requests.memory: 1Gi
+    limits.memory: 1Gi
+    requests.ephemeral-storage: 256Mi
+    limits.ephemeral-storage: 256Mi
+    persistentvolumeclaims: "0"
+    services: "0"
+    secrets: "0"
+    configmaps: "1" # kube-root-ca.crt, created by Kubernetes in every namespace

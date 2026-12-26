@@ -1,0 +1,183 @@
+# Backtests (Go, QSlate-Back/services/lab).
+#   lab         API: queues runs, serves results and the live WebSocket stream.
+#   lab-worker  claims queued runs and starts one simulator pod per run in the
+#               "runs" namespace (k8s/runs), through kubectl. It is the only pod
+#               with a ServiceAccount token, limited to pods in that namespace.
+# Both load the same configuration (ConfigMap "lab-config", set by the overlay):
+# the execution hash of queued runs includes it.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: lab
+  labels:
+    app: lab
+spec:
+  replicas: 1 # migrations run at start-up: keep a single replica
+  selector:
+    matchLabels:
+      app: lab
+  template:
+    metadata:
+      labels:
+        app: lab
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: lab
+          image: ghcr.io/qslate/lab
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: HTTP_ADDR
+              value: ":8080"
+            - name: LAB_CONFIG_FILE
+              value: /etc/lab/lab.json
+            - name: AUTH_SERVICE_URL
+              value: http://auth:8080
+            - name: STRATEGY_SERVICE_URL
+              value: http://strategy:8080
+            - name: MARKET_DATA_SERVICE_URL
+              value: http://market-data:8080
+            - name: JWT_PUBLIC_KEY_FILE
+              value: /run/secrets/jwt/auth-public.pem
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: lab-db
+                  key: DATABASE_URL
+          volumeMounts:
+            - name: config
+              mountPath: /etc/lab
+              readOnly: true
+            - name: jwt-public
+              mountPath: /run/secrets/jwt
+              readOnly: true
+            - name: data # operator CSV files (unused: datasets come from Market Data)
+              mountPath: /data
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: config
+          configMap:
+            name: lab-config
+        - name: jwt-public
+          secret:
+            secretName: auth-jwt-public
+        - name: data
+          emptyDir:
+            sizeLimit: 1Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: lab
+  labels:
+    app: lab
+spec:
+  selector:
+    app: lab
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+# Its token can only manage pods in the runs namespace (k8s/runs/rbac.yaml).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: lab-worker
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: lab-worker
+  labels:
+    app: lab-worker
+spec:
+  replicas: 1 # one run at a time: the server has 2 vCPU
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: lab-worker
+  template:
+    metadata:
+      labels:
+        app: lab-worker
+    spec:
+      serviceAccountName: lab-worker
+      automountServiceAccountToken: true # kubectl uses it (in-cluster credentials)
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: lab-worker
+          image: ghcr.io/qslate/lab-worker
+          env:
+            - name: LAB_CONFIG_FILE
+              value: /etc/lab/lab.json
+            - name: HOME # kubectl caches discovery data here
+              value: /tmp
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: lab-db
+                  key: DATABASE_URL
+          volumeMounts:
+            - name: config
+              mountPath: /etc/lab
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: config
+          configMap:
+            name: lab-config
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

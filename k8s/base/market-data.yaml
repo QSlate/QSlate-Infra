@@ -1,0 +1,219 @@
+# Market data (Go + Python, QSlate-Back/services/market-data).
+#   market-data         API: public datasets (BTC, ETH, AAPL, bundled in the image),
+#                       CSV/Parquet imports, OHLCV history. Stores series in TimescaleDB.
+#   market-data-worker  processes imports in the background.
+#   market-data-parser  parses uploaded files (Python), reachable only by the two above.
+# The configuration bundled in the image is used as is (its allowed_origins only
+# matter for the live feed, which is disabled).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: market-data
+  labels:
+    app: market-data
+spec:
+  replicas: 1 # migrations run at start-up: keep a single replica
+  selector:
+    matchLabels:
+      app: market-data
+  template:
+    metadata:
+      labels:
+        app: market-data
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: market-data
+          image: ghcr.io/qslate/market-data
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: HTTP_ADDR
+              value: ":8080"
+            - name: MARKET_DATA_CONFIG_FILE
+              value: /app/config/market-data.json
+            - name: MARKET_DATA_PARSER_URL
+              value: http://market-data-parser:8080
+            - name: AUTH_SERVICE_URL
+              value: http://auth:8080
+            - name: JWT_PUBLIC_KEY_FILE
+              value: /run/secrets/jwt/auth-public.pem
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: market-data-db
+                  key: DATABASE_URL
+          volumeMounts:
+            - name: jwt-public
+              mountPath: /run/secrets/jwt
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: jwt-public
+          secret:
+            secretName: auth-jwt-public
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: market-data
+  labels:
+    app: market-data
+spec:
+  selector:
+    app: market-data
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: market-data-worker
+  labels:
+    app: market-data-worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: market-data-worker
+  template:
+    metadata:
+      labels:
+        app: market-data-worker
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: market-data-worker
+          image: ghcr.io/qslate/market-data-worker
+          env:
+            - name: MARKET_DATA_CONFIG_FILE
+              value: /app/config/market-data.json
+            - name: MARKET_DATA_PARSER_URL
+              value: http://market-data-parser:8080
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: market-data-db
+                  key: DATABASE_URL
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: market-data-parser
+  labels:
+    app: market-data-parser
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: market-data-parser
+  template:
+    metadata:
+      labels:
+        app: market-data-parser
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: market-data-parser
+          image: ghcr.io/qslate/market-data-parser
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+            limits:
+              cpu: "1"
+              memory: 768Mi # same as docker-compose: parses uploads up to 8 MiB
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: market-data-parser
+  labels:
+    app: market-data-parser
+spec:
+  selector:
+    app: market-data-parser
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

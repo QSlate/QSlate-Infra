@@ -21,7 +21,7 @@ K3S_IMAGE=rancher/k3s:v1.36.5-k3s1 # same version as oracle/cloud-init.yaml
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 export KUBECONFIG="$HOME/.kube/qslate-local.yaml"
 
-# Image name -> Dockerfile directory in QSlate-Back.
+# Image name -> Dockerfile directory in QSlate-Back [-> build target].
 BACK_IMAGES=(
     gateway:gateway
     auth:services/auth
@@ -30,6 +30,11 @@ BACK_IMAGES=(
     strategy:services/strategy
     strategy-analyzer:services/strategy/analyzer
     marketplace:services/marketplace
+    lab:services/lab:api
+    lab-worker:services/lab:worker
+    market-data:services/market-data:api
+    market-data-worker:services/market-data:worker
+    market-data-parser:services/market-data/parser:runtime
 )
 
 up() {
@@ -65,13 +70,14 @@ source_tag() {
 
 deploy() {
     local back_dir="${BACK_DIR:-$ROOT/../QSlate-Back}" front_dir="${FRONT_DIR:-$ROOT/../QSlate-Front}"
-    local back_tag="${BACK_TAG:-}" front_tag="${FRONT_TAG:-}" images=() entry
+    local back_tag="${BACK_TAG:-}" front_tag="${FRONT_TAG:-}" images=() entry name dir target
 
     if [ -z "$back_tag" ]; then
         back_tag="$(source_tag "$back_dir")"
         for entry in "${BACK_IMAGES[@]}"; do
             echo "building ${entry%%:*}:$back_tag"
-            docker build -q -t "ghcr.io/qslate/${entry%%:*}:$back_tag" "$back_dir/${entry#*:}" >/dev/null
+            IFS=: read -r name dir target <<<"$entry"
+            docker build -q ${target:+--target "$target"} -t "ghcr.io/qslate/$name:$back_tag" "$back_dir/$dir" >/dev/null
         done
     fi
     if [ -z "$front_tag" ]; then

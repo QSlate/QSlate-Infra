@@ -1,0 +1,5 @@
+{{ template "base" . }}
+
+# QSlate: gVisor for backtest pods (RuntimeClass gvisor). See QSlate-Infra docs/server.md.
+[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runsc]
+  runtime_type = "io.containerd.runsc.v1"

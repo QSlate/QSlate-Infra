@@ -16,6 +16,8 @@ resources:
   - strategy.yaml
   - strategy-analyzer.yaml
   - marketplace.yaml
+  - lab.yaml
+  - market-data.yaml
   - frontend.yaml
   - postgres.yaml
   - postgres-backup.yaml

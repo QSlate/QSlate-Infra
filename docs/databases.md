@@ -18,7 +18,7 @@ another's (QSlate-Back/docs/databases.md):
 | lab (API and worker) | `lab` | `qslate_lab` | `lab-db` |
 | market-data (API and worker) | `market_data` | `qslate_market_data` | `market-data-db` |
 
-`lab` and `market-data` are not deployed yet; their databases are ready for when they are.
+`lab` and `market-data` run in staging since 2026-12-27.
 
 The image is **TimescaleDB** (PostgreSQL 16 + the `timescaledb` extension), the same image and
 digest as Market Data in `QSlate-Back/docker-compose.yml`. Market Data enables the extension in

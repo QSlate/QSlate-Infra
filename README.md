@@ -17,13 +17,17 @@ Browser
         └── /qslate/v1/* → gateway   (Go: JWT, CORS, rate limit, routes.json, :8080)
                               ├── auth         ──┐
                               ├── workspace    ──┤
-                              ├── widgets      ──┼── postgres (TimescaleDB, one database per service, docs/databases.md)
+                              ├── widgets      ──┤
                               ├── strategy     ──┤
                               │     └── strategy-analyzer (Python, compiles strategy code, never runs it)
-                              └── marketplace  ──┘
+                              ├── marketplace  ──┼── postgres (TimescaleDB, one database per service, docs/databases.md)
+                              ├── market-data  ──┤   (+ market-data-worker, market-data-parser)
+                              └── lab          ──┤   backtest API and live WebSocket
+                                    lab-worker ──┘   claims runs, starts one pod per backtest:
+                                        └── namespace <env>-runs: simulator pod, gVisor, no network
 ```
 
-All QSlate services are Go on port 8080, except `strategy-analyzer` (Python). The calls between
+All QSlate services are Go on port 8080, except `strategy-analyzer` and `market-data-parser` (Python). The calls between
 services follow `QSlate-Back/docker-compose.yml`; the exact graph is at the top of
 `k8s/base/networkpolicies.yaml`.
 
@@ -32,20 +36,24 @@ services follow `QSlate-Back/docker-compose.yml`; the exact graph is at the top 
 - Every pod runs as non-root, read-only filesystem, no capabilities, seccomp `RuntimeDefault`. The namespace enforces Pod Security `restricted`.
 - Images are tagged with the git commit SHA, never `latest`.
 
-Backtests are not deployed yet. Since 2026-11-20, QSlate-Back's `lab` service queues them and runs
-`QSlate-Back/simulator`, and Market Data serves the datasets, but their manifests are not here yet.
+Backtests (since 2026-12-27): `lab` queues them; `lab-worker` runs each one as a pod in the
+`<env>-runs` namespace (`k8s/runs`) with the public `ghcr.io/qslate/simulator` image pinned by
+digest, under gVisor (`server/gvisor`), with no network, no ServiceAccount token, and a quota.
+The worker's own token can only manage pods there. Market Data serves the public datasets (BTC,
+ETH, AAPL) and imports, and stores the series in TimescaleDB.
 
 ## Layout
 
 ```
 docs/server.md           the server: setup from scratch, access, checks, measurements
 docs/databases.md        Postgres/TimescaleDB, one database per service, backups, restore test
-server/                  files installed on the server (Traefik config, AppArmor fix in reserve)
+server/                  files installed on the server (Traefik config, gVisor, AppArmor fix)
 oracle/                  former Oracle VM (account terminated on 2026-10-30), kept for reference
 k8s/base/                every component, without environment-specific values
 k8s/components/mailpit/  test inbox, used by local and staging
 k8s/overlays/local/      namespace qslate-local, environment ConfigMap
-k8s/overlays/staging/    namespace qslate-staging, quota, environment ConfigMap
+k8s/runs/                namespace of the backtest pods: deny-all, quota, worker's Role
+k8s/overlays/staging/    namespace qslate-staging, quota, environment and lab ConfigMaps, runs/
 scripts/local-cluster.sh   k3s in Docker on your machine: up, deploy, down
 scripts/create-secrets.sh  generates an environment's Secrets in the cluster (nothing on disk)
 scripts/deploy.sh          deploys an overlay with explicit image tags
@@ -144,10 +152,11 @@ The script never overwrites an existing Secret; it only adds the password of a n
 
 ## Not done yet
 
-- Images: QSlate-Back's CI does not publish the service images yet (QSlate-Back PR #75, which must also add `lab`, Market Data and the simulator). Until then, images are built on your machine and copied to the server (see [docs/server.md](docs/server.md)). QSlate-Front's image builds since QSlate-Front PR #117.
+- Images: QSlate-Back's CI does not publish the service images yet (QSlate-Back PR #75 adds them all). Until then, images are built on your machine and copied to the server (see [docs/server.md](docs/server.md)). New GHCR packages are private by default: either make them public or give the cluster a read token. QSlate-Front's image builds since QSlate-Front PR #117.
+- Live equity curve: staging still uses the simulator image of QSlate-Back main 5ed95e4, without the live point (QSlate-Back PR #88). Pin the new digest in `k8s/overlays/staging/lab.json` once it is published. The lab worker needs QSlate-Back PR #89 (Kubernetes backend).
 - Domain and HTTPS. Until then, staging is only reachable through the tunnel.
-- Backtests: `lab`, its worker and Market Data. Their databases already exist ([docs/databases.md](docs/databases.md)).
-- `strategy-analyzer`: docker-compose limits it to 32 processes. Kubernetes has no per-pod setting, only a node-wide limit (1024 per pod on the server, see [docs/server.md](docs/server.md)).
+- Backtests locally: the local overlay disables execution (no gVisor in the local cluster).
+- Process limits: docker-compose limits `strategy-analyzer` to 32 processes and a backtest to 64. Kubernetes has no per-pod setting, only a node-wide limit (1024 per pod on the server, see [docs/server.md](docs/server.md)).
 - Off-site copy of the backups (nightly backups and a weekly restore test run in the cluster, on the VM disk: [docs/databases.md](docs/databases.md)).
 - Monitoring, deploys from CI, prod overlay.
 

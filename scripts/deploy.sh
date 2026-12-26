@@ -41,19 +41,29 @@ images:
   - {name: ghcr.io/qslate/strategy, newTag: "$BACK_TAG"}
   - {name: ghcr.io/qslate/strategy-analyzer, newTag: "$BACK_TAG"}
   - {name: ghcr.io/qslate/marketplace, newTag: "$BACK_TAG"}
+  - {name: ghcr.io/qslate/lab, newTag: "$BACK_TAG"}
+  - {name: ghcr.io/qslate/lab-worker, newTag: "$BACK_TAG"}
+  - {name: ghcr.io/qslate/market-data, newTag: "$BACK_TAG"}
+  - {name: ghcr.io/qslate/market-data-worker, newTag: "$BACK_TAG"}
+  - {name: ghcr.io/qslate/market-data-parser, newTag: "$BACK_TAG"}
   - {name: ghcr.io/qslate/frontend, newTag: "$FRONT_TAG"}
 EOF
 
+# The namespace of the backtest pods (k8s/runs), if the environment has one.
+RUNS="$OVERLAY/runs"
+
 if [ "$MODE" = "--dry-run" ]; then
+    [ -d "$RUNS" ] && kubectl apply --dry-run=server -k "$RUNS"
     kubectl apply --dry-run=server -k "$tmp"
     exit 0
 fi
 
+[ -d "$RUNS" ] && kubectl apply -k "$RUNS"
 kubectl apply -k "$tmp"
 kubectl -n "$NS" rollout status statefulset/postgres --timeout=300s
 # Create the databases of services added since the server was first started
 # (idempotent, see k8s/base/postgres.yaml).
 kubectl -n "$NS" exec statefulset/postgres -c postgres -- /docker-entrypoint-initdb.d/10-create-databases.sh >/dev/null
-for d in auth strategy-analyzer marketplace strategy widgets workspace gateway frontend; do
+for d in auth strategy-analyzer marketplace strategy widgets workspace market-data-parser market-data market-data-worker lab lab-worker gateway frontend; do
     kubectl -n "$NS" rollout status "deployment/$d" --timeout=300s
 done

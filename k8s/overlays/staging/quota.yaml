@@ -5,10 +5,10 @@ metadata:
   name: staging
 spec:
   hard:
-    pods: "20"
-    requests.cpu: "1"
+    pods: "25"
+    requests.cpu: 1500m # room for rolling updates (one extra pod at a time)
     requests.memory: 2Gi
-    limits.memory: 4Gi
+    limits.memory: 6Gi # limits may exceed the VM: what is reserved (requests) may not
     persistentvolumeclaims: "3"
     requests.storage: 20Gi
 ---
