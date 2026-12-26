@@ -39,7 +39,7 @@ Backtests are not deployed yet. Since 2026-11-20, QSlate-Back's `lab` service qu
 
 ```
 docs/server.md           the server: setup from scratch, access, checks, measurements
-server/                  files installed on the server (Traefik config, AppArmor fix)
+server/                  files installed on the server (Traefik config, AppArmor fix in reserve)
 oracle/                  former Oracle VM (account terminated on 2026-10-30), kept for reference
 k8s/base/                every component, without environment-specific values
 k8s/components/mailpit/  test inbox, used by local and staging
