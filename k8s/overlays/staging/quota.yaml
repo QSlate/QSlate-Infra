@@ -1,4 +1,4 @@
-# Staging shares the VM (2 OCPU / 12 GB) with prod later: keep it small.
+# Staging shares the VM (2 vCPU / 4 GB, docs/server.md) with prod later: keep it small.
 apiVersion: v1
 kind: ResourceQuota
 metadata:

@@ -1,5 +1,6 @@
-# Staging only: catches every email auth sends (sign-up, password reset) instead
-# of delivering it. Web UI: kubectl -n qslate-staging port-forward svc/mailpit 8025
+# Test inbox for local and staging (never prod): catches every email auth sends
+# (sign-up, password reset) instead of delivering it.
+# Web UI: kubectl -n <namespace> port-forward svc/mailpit 8025, then http://localhost:8025
 apiVersion: apps/v1
 kind: Deployment
 metadata:

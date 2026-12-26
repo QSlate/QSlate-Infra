@@ -1,7 +1,8 @@
-# Staging: automatic deploys from main, fake data only, on the Oracle VM.
+# Staging: fake data only, on the Epitech VM (docs/server.md). Deployed by hand for now,
+# later automatically from main.
 #
-# No domain yet, so staging is reached through an SSH tunnel:
-#   ssh -L 8080:127.0.0.1:80 ubuntu@<VM_PUBLIC_IP>   then open http://localhost:8080
+# No domain yet, so Traefik is internal and staging is reached through the k3s API tunnel:
+#   kubectl -n kube-system port-forward svc/traefik 8080:80   then open http://localhost:8080
 # Hence the localhost origins and COOKIE_SECURE=false below. Switch to
 # https://staging.<domain> and COOKIE_SECURE=true when TLS is in place.
 # http://localhost:3000 lets a local front (npm run dev) and QSlate-Back's
@@ -14,8 +15,10 @@ namespace: qslate-staging
 resources:
   - namespace.yaml
   - quota.yaml
-  - mailpit.yaml
   - ../../base
+
+components:
+  - ../../components/mailpit
 
 configMapGenerator:
   - name: environment
