@@ -51,6 +51,9 @@ fi
 
 kubectl apply -k "$tmp"
 kubectl -n "$NS" rollout status statefulset/postgres --timeout=300s
+# Create the databases of services added since the server was first started
+# (idempotent, see k8s/base/postgres.yaml).
+kubectl -n "$NS" exec statefulset/postgres -c postgres -- /docker-entrypoint-initdb.d/10-create-databases.sh >/dev/null
 for d in auth strategy-analyzer marketplace strategy widgets workspace gateway frontend; do
     kubectl -n "$NS" rollout status "deployment/$d" --timeout=300s
 done

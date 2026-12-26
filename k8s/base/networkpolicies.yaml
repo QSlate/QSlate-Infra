@@ -9,6 +9,8 @@
 #   strategy    -> auth, strategy-analyzer, marketplace
 #   marketplace -> auth, widgets, strategy
 #   auth, workspace, widgets, strategy, marketplace -> postgres:5432
+#   postgres-backup -> postgres:5432 (nightly pg_dump)
+#   postgres-restore-test -> nothing (it restores into its own throwaway server)
 #   auth        -> internet on 443 (OAuth providers), never private ranges or cloud metadata
 #   strategy-analyzer -> nothing (it checks untrusted code)
 #   every pod   -> cluster DNS
@@ -355,6 +357,26 @@ spec:
         - podSelector:
             matchLabels:
               app: marketplace
+        - podSelector:
+            matchLabels:
+              app: postgres-backup
       ports:
         - port: 5432
   egress: [] # nothing besides DNS (allow-dns)
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres-backup
+spec:
+  podSelector:
+    matchLabels:
+      app: postgres-backup
+  policyTypes: [Ingress, Egress] # no ingress rule: nothing may connect to it
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: postgres
+      ports:
+        - port: 5432

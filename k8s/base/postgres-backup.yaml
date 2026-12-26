@@ -1,0 +1,219 @@
+# Nightly logical backups of every database, and a weekly test that they restore.
+#
+# For now the dumps stay on the VM disk (a separate volume): this protects against
+# mistakes (dropped table, bad migration, broken deploy), NOT against losing the VM.
+# Copying them off the VM is the next step (docs/databases.md).
+#
+# Manual run:  kubectl -n <ns> create job --from=cronjob/postgres-backup backup-now
+#              kubectl -n <ns> create job --from=cronjob/postgres-restore-test restore-now
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: postgres-backups
+  labels:
+    app: postgres-backup
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 3Gi
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-backup-scripts
+data:
+  # /backups/<UTC timestamp>/<database>.dump (pg_dump custom format) + globals.sql
+  # (roles). Written to a .partial directory first, so a folder without .partial is
+  # complete. Keeps the last KEEP_DAYS days.
+  backup.sh: |
+    #!/bin/sh
+    set -eu
+    export PGHOST=postgres PGUSER=postgres PGPASSWORD="$POSTGRES_PASSWORD"
+    # A new pod's NetworkPolicy rules can take a few seconds to apply.
+    i=0; until pg_isready -q; do i=$((i + 1)); [ "$i" -lt 30 ] || { echo "postgres unreachable" >&2; exit 1; }; sleep 2; done
+    stamp=$(date -u +%Y%m%dT%H%M%SZ)
+    dir="/backups/$stamp.partial"
+    mkdir -p "$dir"
+    pg_dumpall --globals-only --no-role-passwords >"$dir/globals.sql"
+    for db in $(psql -At -c "SELECT datname FROM pg_database WHERE datname LIKE 'qslate\_%' ORDER BY 1"); do
+      pg_dump --format=custom --file="$dir/$db.dump" "$db"
+      echo "dumped $db ($(du -h "$dir/$db.dump" | cut -f1))"
+    done
+    mv "$dir" "/backups/$stamp"
+    find /backups -mindepth 1 -maxdepth 1 -type d -mtime +"$KEEP_DAYS" -exec rm -rf {} +
+    echo "backup $stamp done, $(du -sh /backups | cut -f1) used"
+
+  # Restores the latest complete backup into a throwaway server inside this pod
+  # (never touches the real one) and checks every database has its tables back.
+  restore-test.sh: |
+    #!/bin/sh
+    set -eu
+    latest=$(ls -1d /backups/*Z 2>/dev/null | sort | tail -n 1)
+    [ -n "$latest" ] || { echo "no complete backup in /backups" >&2; exit 1; }
+    echo "testing $latest"
+    export PGDATA=/scratch/data PGHOST=/scratch PGUSER=postgres
+    initdb --username=postgres --auth=trust --encoding=UTF8 --no-locale >/dev/null
+    pg_ctl --wait --log=/scratch/postgres.log \
+      -o "-c listen_addresses='' -c unix_socket_directories=/scratch -c shared_preload_libraries=timescaledb -c timescaledb.telemetry_level=off" start >/dev/null
+    trap 'pg_ctl --mode=fast stop >/dev/null' EXIT
+    user_tables="FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema') AND schemaname NOT LIKE '%timescaledb%'"
+    for dump in "$latest"/*.dump; do
+      db=$(basename "$dump" .dump)
+      createdb "$db"
+      pg_restore --list "$dump" >/scratch/list
+      if grep -q 'EXTENSION - timescaledb' /scratch/list; then
+        # TimescaleDB's restore procedure: extension first, then the dump without it.
+        psql -q -v ON_ERROR_STOP=1 -d "$db" -c 'CREATE EXTENSION timescaledb' -c 'SELECT timescaledb_pre_restore()' >/dev/null
+        grep -v 'EXTENSION.*timescaledb' /scratch/list >/scratch/list.filtered
+        pg_restore --no-owner --no-acl --exit-on-error --use-list=/scratch/list.filtered -d "$db" "$dump"
+        psql -q -v ON_ERROR_STOP=1 -d "$db" -c 'SELECT timescaledb_post_restore()' >/dev/null
+      else
+        pg_restore --no-owner --no-acl --exit-on-error -d "$db" "$dump"
+      fi
+      # Same tables as listed in the dump (TimescaleDB's internal schemas aside), and
+      # their row count, so an empty or truncated dump shows up.
+      expected=$(awk '$4 == "TABLE" && $5 != "DATA" && $5 !~ /timescaledb/ {n++} END {print n + 0}' /scratch/list)
+      tables=$(psql -At -d "$db" -c "SELECT count(*) $user_tables")
+      rows=$(psql -At -d "$db" -c "SELECT coalesce(sum((xpath('/row/n/text()', query_to_xml(format('SELECT count(*) AS n FROM %I.%I', schemaname, tablename), false, true, '')))[1]::text::bigint), 0) $user_tables")
+      echo "$db: $tables/$expected tables, $rows rows"
+      [ "$tables" -eq "$expected" ] || { echo "$db: table count differs from the dump" >&2; exit 1; }
+    done
+    echo "restore test OK"
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: postgres-backup
+  labels:
+    app: postgres-backup
+spec:
+  schedule: "30 3 * * *"
+  timeZone: Europe/Paris
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          labels:
+            app: postgres-backup
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 70
+            runAsGroup: 70
+            fsGroup: 70
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: backup
+              # Same image as the server, so pg_dump matches its version.
+              image: timescale/timescaledb@sha256:5d7a2f9d9d593315368338aa6054fda37d7707b4a12a912e30dcb7523385e2b4
+              command: [/scripts/backup.sh]
+              env:
+                - name: KEEP_DAYS
+                  value: "7"
+                - name: POSTGRES_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: postgres
+                      key: POSTGRES_PASSWORD
+              volumeMounts:
+                - name: backups
+                  mountPath: /backups
+                - name: scripts
+                  mountPath: /scripts
+                  readOnly: true
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                limits:
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+          volumes:
+            - name: backups
+              persistentVolumeClaim:
+                claimName: postgres-backups
+            - name: scripts
+              configMap:
+                name: postgres-backup-scripts
+                defaultMode: 0555
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: postgres-restore-test
+  labels:
+    app: postgres-restore-test
+spec:
+  schedule: "30 4 * * 0" # Sundays, after that night's backup
+  timeZone: Europe/Paris
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          labels:
+            app: postgres-restore-test
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 70
+            runAsGroup: 70
+            fsGroup: 70
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: restore-test
+              image: timescale/timescaledb@sha256:5d7a2f9d9d593315368338aa6054fda37d7707b4a12a912e30dcb7523385e2b4
+              command: [/scripts/restore-test.sh]
+              volumeMounts:
+                - name: backups
+                  mountPath: /backups
+                  readOnly: true
+                - name: scripts
+                  mountPath: /scripts
+                  readOnly: true
+                - name: scratch
+                  mountPath: /scratch
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  memory: 512Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+          volumes:
+            - name: backups
+              persistentVolumeClaim:
+                claimName: postgres-backups
+            - name: scripts
+              configMap:
+                name: postgres-backup-scripts
+                defaultMode: 0555
+            - name: scratch
+              emptyDir:
+                sizeLimit: 2Gi
