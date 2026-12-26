@@ -18,5 +18,6 @@ resources:
   - marketplace.yaml
   - frontend.yaml
   - postgres.yaml
+  - postgres-backup.yaml
   - ingress.yaml
   - networkpolicies.yaml

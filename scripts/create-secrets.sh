@@ -15,38 +15,40 @@ exists() { kubectl -n "$NS" get secret "$1" >/dev/null 2>&1; }
 secret_value() { kubectl -n "$NS" get secret "$1" -o "jsonpath={.data.$2}" | base64 -d; }
 
 # Database passwords, shared by the Postgres init script and the services.
-if exists postgres; then
-    auth_pw=$(secret_value postgres AUTH_DB_PASSWORD)
-    workspace_pw=$(secret_value postgres WORKSPACE_DB_PASSWORD)
-    widgets_pw=$(secret_value postgres WIDGETS_DB_PASSWORD)
-    strategy_pw=$(secret_value postgres STRATEGY_DB_PASSWORD)
-    marketplace_pw=$(secret_value postgres MARKETPLACE_DB_PASSWORD)
-    echo "kept    postgres"
-else
-    auth_pw=$(openssl rand -hex 24)
-    workspace_pw=$(openssl rand -hex 24)
-    widgets_pw=$(openssl rand -hex 24)
-    strategy_pw=$(openssl rand -hex 24)
-    marketplace_pw=$(openssl rand -hex 24)
+# One role and one database per service: <service> -> role <role>, database qslate_<role>.
+DB_SERVICES=(auth:auth workspace:workspace widgets:widgets strategy:strategy
+    marketplace:marketplace lab:lab market-data:market_data)
+pw_key() { printf '%s_DB_PASSWORD' "$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"; }
+
+if ! exists postgres; then
     kubectl -n "$NS" create secret generic postgres --from-env-file=<(
         printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)"
-        printf 'AUTH_DB_PASSWORD=%s\n' "$auth_pw"
-        printf 'WORKSPACE_DB_PASSWORD=%s\n' "$workspace_pw"
-        printf 'WIDGETS_DB_PASSWORD=%s\n' "$widgets_pw"
-        printf 'STRATEGY_DB_PASSWORD=%s\n' "$strategy_pw"
-        printf 'MARKETPLACE_DB_PASSWORD=%s\n' "$marketplace_pw"
+        for entry in "${DB_SERVICES[@]}"; do
+            printf '%s=%s\n' "$(pw_key "${entry#*:}")" "$(openssl rand -hex 24)"
+        done
     ) >/dev/null
     echo "created postgres"
+else
+    # Add the password of a service added since the Secret was created; keep the others.
+    for entry in "${DB_SERVICES[@]}"; do
+        key=$(pw_key "${entry#*:}")
+        [ -n "$(kubectl -n "$NS" get secret postgres -o "jsonpath={.data.$key}")" ] && continue
+        kubectl -n "$NS" patch secret postgres --type merge \
+            --patch-file <(printf '{"stringData":{"%s":"%s"}}' "$key" "$(openssl rand -hex 24)") >/dev/null
+        echo "added   postgres $key"
+    done
+    echo "kept    postgres"
 fi
 
-for svc in auth workspace widgets strategy marketplace; do
+for entry in "${DB_SERVICES[@]}"; do
+    svc="${entry%%:*}" role="${entry#*:}"
     if exists "$svc-db"; then
         echo "kept    $svc-db"
         continue
     fi
-    pw_var="${svc}_pw"
     kubectl -n "$NS" create secret generic "$svc-db" --from-env-file=<(
-        printf 'DATABASE_URL=postgres://%s:%s@postgres:5432/qslate_%s?sslmode=disable\n' "$svc" "${!pw_var}" "$svc"
+        printf 'DATABASE_URL=postgres://%s:%s@postgres:5432/qslate_%s?sslmode=disable\n' \
+            "$role" "$(secret_value postgres "$(pw_key "$role")")" "$role"
     ) >/dev/null
     echo "created $svc-db"
 done

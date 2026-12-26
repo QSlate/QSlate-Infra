@@ -1,35 +1,41 @@
 # One PostgreSQL server, one database and one role per service (no joins between
 # services, as in QSlate-Back/docs/architecture.md). Reachable only by the services
 # that own a database (see networkpolicies.yaml).
+#
+# The image is TimescaleDB: PostgreSQL 16 plus the timescaledb extension, which
+# Market Data needs for its time series. Same image and digest as Market Data in
+# QSlate-Back/docker-compose.yml. The other services just see PostgreSQL 16.
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: postgres-init
 data:
-  # Runs once, on the first start with an empty data directory.
+  # Idempotent: creates only the roles and databases that are missing. Runs by
+  # itself on the first start (empty data directory), and scripts/deploy.sh runs it
+  # again after each rollout so a new service gets its database on an existing server.
+  # Existing roles keep their password (no silent rotation).
   10-create-databases.sh: |
     #!/bin/sh
     set -eu
-    psql -v ON_ERROR_STOP=1 --username postgres \
-      -v auth_pw="$AUTH_DB_PASSWORD" -v workspace_pw="$WORKSPACE_DB_PASSWORD" \
-      -v widgets_pw="$WIDGETS_DB_PASSWORD" -v strategy_pw="$STRATEGY_DB_PASSWORD" \
-      -v marketplace_pw="$MARKETPLACE_DB_PASSWORD" <<'SQL'
-    CREATE ROLE auth LOGIN PASSWORD :'auth_pw';
-    CREATE DATABASE qslate_auth OWNER auth;
-    REVOKE ALL ON DATABASE qslate_auth FROM PUBLIC;
-    CREATE ROLE workspace LOGIN PASSWORD :'workspace_pw';
-    CREATE DATABASE qslate_workspace OWNER workspace;
-    REVOKE ALL ON DATABASE qslate_workspace FROM PUBLIC;
-    CREATE ROLE widgets LOGIN PASSWORD :'widgets_pw';
-    CREATE DATABASE qslate_widgets OWNER widgets;
-    REVOKE ALL ON DATABASE qslate_widgets FROM PUBLIC;
-    CREATE ROLE strategy LOGIN PASSWORD :'strategy_pw';
-    CREATE DATABASE qslate_strategy OWNER strategy;
-    REVOKE ALL ON DATABASE qslate_strategy FROM PUBLIC;
-    CREATE ROLE marketplace LOGIN PASSWORD :'marketplace_pw';
-    CREATE DATABASE qslate_marketplace OWNER marketplace;
-    REVOKE ALL ON DATABASE qslate_marketplace FROM PUBLIC;
+    export PGPASSWORD="$POSTGRES_PASSWORD"
+    create() { # <role> <password>: role "x" owns database "qslate_x"
+      psql -v ON_ERROR_STOP=1 --username postgres --dbname postgres -v role="$1" -v pw="$2" <<'SQL'
+    SELECT format('CREATE ROLE %I LOGIN PASSWORD %L', :'role', :'pw')
+      WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = :'role') \gexec
+    SELECT format('CREATE DATABASE %I OWNER %I', 'qslate_' || :'role', :'role')
+      WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'qslate_' || :'role') \gexec
+    SELECT format('REVOKE ALL ON DATABASE %I FROM PUBLIC', 'qslate_' || :'role') \gexec
     SQL
+    }
+    create auth "$AUTH_DB_PASSWORD"
+    create workspace "$WORKSPACE_DB_PASSWORD"
+    create widgets "$WIDGETS_DB_PASSWORD"
+    create strategy "$STRATEGY_DB_PASSWORD"
+    create marketplace "$MARKETPLACE_DB_PASSWORD"
+    create lab "$LAB_DB_PASSWORD"
+    create market_data "$MARKET_DATA_DB_PASSWORD"
+    # timescaledb is a trusted extension: market_data creates it in its own
+    # database (QSlate-Back services/market-data/migrations), no superuser needed.
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -59,7 +65,14 @@ spec:
           type: RuntimeDefault
       containers:
         - name: postgres
-          image: postgres:16-alpine
+          image: timescale/timescaledb@sha256:5d7a2f9d9d593315368338aa6054fda37d7707b4a12a912e30dcb7523385e2b4 # PG 16.16, alpine, user 70
+          # Set here rather than in postgresql.conf: works for an existing data directory
+          # too, and the image's own init scripts are hidden by the postgres-init mount.
+          args:
+            - -c
+            - shared_preload_libraries=timescaledb
+            - -c
+            - timescaledb.telemetry_level=off
           ports:
             - name: postgres
               containerPort: 5432
@@ -96,6 +109,16 @@ spec:
                 secretKeyRef:
                   name: postgres
                   key: MARKETPLACE_DB_PASSWORD
+            - name: LAB_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres
+                  key: LAB_DB_PASSWORD
+            - name: MARKET_DATA_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres
+                  key: MARKET_DATA_DB_PASSWORD
           volumeMounts:
             - name: data
               mountPath: /var/lib/postgresql/data

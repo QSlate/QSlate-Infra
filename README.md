@@ -17,7 +17,7 @@ Browser
         └── /qslate/v1/* → gateway   (Go: JWT, CORS, rate limit, routes.json, :8080)
                               ├── auth         ──┐
                               ├── workspace    ──┤
-                              ├── widgets      ──┼── postgres (one server, one database per service)
+                              ├── widgets      ──┼── postgres (TimescaleDB, one database per service, docs/databases.md)
                               ├── strategy     ──┤
                               │     └── strategy-analyzer (Python, compiles strategy code, never runs it)
                               └── marketplace  ──┘
@@ -39,6 +39,7 @@ Backtests are not deployed yet. Since 2026-11-20, QSlate-Back's `lab` service qu
 
 ```
 docs/server.md           the server: setup from scratch, access, checks, measurements
+docs/databases.md        Postgres/TimescaleDB, one database per service, backups, restore test
 server/                  files installed on the server (Traefik config, AppArmor fix in reserve)
 oracle/                  former Oracle VM (account terminated on 2026-10-30), kept for reference
 k8s/base/                every component, without environment-specific values
@@ -135,19 +136,20 @@ Secrets are never in this repo. `scripts/create-secrets.sh` generates them direc
 | Secret | Used by | Content |
 |---|---|---|
 | `postgres` | postgres | superuser password, one password per service role |
-| `<service>-db` (auth, workspace, widgets, strategy, marketplace) | that service | `DATABASE_URL` |
+| `<service>-db` (auth, workspace, widgets, strategy, marketplace, lab, market-data) | that service | `DATABASE_URL` |
 | `auth-jwt-private` | auth only | Ed25519 private key that signs the JWTs |
 | `auth-jwt-public` | gateway, workspace, widgets, strategy, marketplace | matching public key |
 
-The script never overwrites an existing Secret. Rotation is a deliberate, documented operation (to be written in `docs/runbook.md`).
+The script never overwrites an existing Secret; it only adds the password of a newly added database to `postgres`. Rotation is a deliberate, documented operation (to be written in `docs/runbook.md`).
 
 ## Not done yet
 
 - Images: QSlate-Back's CI does not publish the service images yet (QSlate-Back PR #75, which must also add `lab`, Market Data and the simulator). Until then, images are built on your machine and copied to the server (see [docs/server.md](docs/server.md)). QSlate-Front's image builds since QSlate-Front PR #117.
 - Domain and HTTPS. Until then, staging is only reachable through the tunnel.
-- Backtests: `lab`, its worker and Market Data (with TimescaleDB).
+- Backtests: `lab`, its worker and Market Data. Their databases already exist ([docs/databases.md](docs/databases.md)).
 - `strategy-analyzer`: docker-compose limits it to 32 processes. Kubernetes has no per-pod setting, only a node-wide limit (1024 per pod on the server, see [docs/server.md](docs/server.md)).
-- Backups, monitoring, deploys from CI, prod overlay.
+- Off-site copy of the backups (nightly backups and a weekly restore test run in the cluster, on the VM disk: [docs/databases.md](docs/databases.md)).
+- Monitoring, deploys from CI, prod overlay.
 
 ## Related repos
 

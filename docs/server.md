@@ -162,4 +162,4 @@ Not done yet:
 - fail2ban. SSH is key-only, so the ~1,500 refused SSH attempts per day are noise, not a risk.
 - Public access: a domain and HTTPS, then a public Traefik Service again.
 - `lab` and Market Data (backtests).
-- Deploys from CI, backups, monitoring.
+- Deploys from CI, monitoring, off-site copy of the backups (backups themselves: [databases.md](databases.md)).
