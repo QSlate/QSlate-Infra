@@ -1,0 +1,78 @@
+# Python syntax checker used by strategy (QSlate-Back/services/strategy/analyzer).
+# It compiles submitted source in a throwaway interpreter and never runs it.
+# Same isolation as docker-compose: no database, no secret, no outgoing traffic
+# (networkpolicies.yaml), read-only, 256Mi. The compose pids_limit has no
+# per-pod equivalent: it is a node-wide kubelet setting (podPidsLimit).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: strategy-analyzer
+  labels:
+    app: strategy-analyzer
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: strategy-analyzer
+  template:
+    metadata:
+      labels:
+        app: strategy-analyzer
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: strategy-analyzer
+          image: ghcr.io/qslate/strategy-analyzer
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: "1"
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: strategy-analyzer
+  labels:
+    app: strategy-analyzer
+spec:
+  selector:
+    app: strategy-analyzer
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

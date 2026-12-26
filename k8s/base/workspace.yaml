@@ -34,6 +34,8 @@ spec:
               value: ":8080"
             - name: AUTH_SERVICE_URL
               value: http://auth:8080
+            - name: WIDGETS_SERVICE_URL # checks widget versions before dashboards use them
+              value: http://widgets:8080
             - name: JWT_PUBLIC_KEY_FILE
               value: /run/secrets/jwt/auth-public.pem
             - name: DATABASE_URL

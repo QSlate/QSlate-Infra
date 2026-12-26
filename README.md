@@ -12,16 +12,25 @@ Browser
   └── Traefik (built into k3s, ports 80/443)
         ├── /            → frontend  (Next.js, :3000)
         └── /qslate/v1/* → gateway   (Go: JWT, CORS, rate limit, routes.json, :8080)
-                              ├── auth       (Go, :8080) ──┐
-                              └── workspace  (Go, :8080) ──┴── postgres (one server, one database per service)
+                              ├── auth         ──┐
+                              ├── workspace    ──┤
+                              ├── widgets      ──┼── postgres (one server, one database per service)
+                              ├── strategy     ──┤
+                              │     └── strategy-analyzer (Python, compiles strategy code, never runs it)
+                              └── marketplace  ──┘
 ```
+
+All QSlate services are Go on port 8080, except `strategy-analyzer` (Python). The calls between
+services follow `QSlate-Back/docker-compose.yml`; the exact graph is at the top of
+`k8s/base/networkpolicies.yaml`.
 
 - Only Traefik is reachable from the internet. Everything else is a ClusterIP Service.
 - In each environment, NetworkPolicies deny all traffic, then allow only the paths above (see `k8s/base/networkpolicies.yaml`).
 - Every pod runs as non-root, read-only filesystem, no capabilities, seccomp `RuntimeDefault`. The namespace enforces Pod Security `restricted`.
 - Images are tagged with the git commit SHA, never `latest`.
 
-Backtests (one Kubernetes Job per run, launched by the runner) are not deployed yet: they need the worker image from the back team.
+Backtests are not deployed yet. `QSlate-Back/simulator` is the job image (one Kubernetes Job per run),
+but no service launches it yet.
 
 ## Layout
 
@@ -91,17 +100,18 @@ Secrets are never in this repo. `scripts/create-secrets.sh` generates them direc
 | Secret | Used by | Content |
 |---|---|---|
 | `postgres` | postgres | superuser password, one password per service role |
-| `auth-db`, `workspace-db` | auth, workspace | `DATABASE_URL` |
+| `<service>-db` (auth, workspace, widgets, strategy, marketplace) | that service | `DATABASE_URL` |
 | `auth-jwt-private` | auth only | Ed25519 private key that signs the JWTs |
-| `auth-jwt-public` | gateway, workspace | matching public key |
+| `auth-jwt-public` | gateway, workspace, widgets, strategy, marketplace | matching public key |
 
 The script never overwrites an existing Secret. Rotation is a deliberate, documented operation (to be written in `docs/runbook.md`).
 
 ## Not done yet
 
-- Images: QSlate-Back's CI does not publish `gateway`, `auth`, `workspace` (amd64 + arm64) yet, and QSlate-Front's image does not build (`output: "standalone"` missing in `next.config.ts`, and the API URL must become same-origin).
+- Images: QSlate-Back's CI does not publish `gateway`, `auth`, `workspace`, `widgets`, `strategy`, `strategy-analyzer`, `marketplace` (amd64 + arm64) yet, and QSlate-Front's image does not build (`output: "standalone"` missing in `next.config.ts`, and the API URL must become same-origin).
 - Domain and HTTPS. Until then, staging is only reachable through the SSH tunnel and the VCN security list only opens port 22.
-- Runner, worker image and backtest Jobs, object storage.
+- Backtest Jobs (simulator), object storage.
+- `strategy-analyzer`: docker-compose limits it to 32 processes; Kubernetes has no per-pod equivalent (node-wide kubelet `podPidsLimit`).
 - Backups, monitoring, VPN for team access, prod overlay.
 
 ## Related repos
